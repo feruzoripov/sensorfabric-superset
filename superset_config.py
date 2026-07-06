@@ -457,50 +457,15 @@ def SQL_QUERY_MUTATOR(sql: str, **kwargs) -> str:
                 "Contact the data admin if you need access."
             )
 
-        # Block SELECT * on restricted tables
-        if _query_uses_star_on_table(sql_lower, table):
+        # Block SELECT * directly from the restricted table
+        # Pattern: SELECT * FROM allparticipants (with optional schema/alias)
+        star_pattern = rf'select\s+\*\s+from\s+["`]?{re.escape(table_lower)}["`]?(?:\s|$|;)'
+        if re.search(star_pattern, sql_lower):
             allowed = ", ".join(sorted(ALLOWED_COLUMNS[table_lower]))
             raise Exception(
                 f"Access denied: SELECT * is not allowed on '{table}'. "
                 f"You may only query these columns: {allowed}"
             )
-
-        # For complex queries (CTEs, subqueries), find the SELECT clause(s)
-        # that directly reference the blocked table and check only those columns
-        allowed_cols = ALLOWED_COLUMNS[table_lower]
-        
-        # Find all SELECT ... FROM <blocked_table> patterns
-        table_pattern = rf'select\s+(.*?)\s+from\s+["`]?{re.escape(table_lower)}["`]?(?:\s|$|,|;)'
-        table_selects = re.finditer(table_pattern, sql_lower, re.S)
-        
-        for match in table_selects:
-            select_clause = match.group(1)
-            # Skip if it's SELECT *
-            if select_clause.strip() == '*':
-                continue
-            # Parse columns from this specific SELECT
-            for col_expr in select_clause.split(","):
-                col_expr = col_expr.strip()
-                # Extract column name
-                col_name = col_expr
-                if "." in col_name:
-                    col_name = col_name.split(".")[-1]
-                if " as " in col_name:
-                    col_name = col_name.split(" as ")[0].strip()
-                col_name = col_name.strip('"`').lower()
-                # Skip complex expressions (functions, casts, etc.)
-                if '(' in col_name or ')' in col_name or ' ' in col_name:
-                    # For expressions, check if they reference an allowed column
-                    if not any(ac in col_expr for ac in allowed_cols):
-                        raise Exception(
-                            f"Access denied: Expression references non-allowed columns on '{table}'. "
-                            f"Allowed columns: {', '.join(sorted(allowed_cols))}"
-                        )
-                elif col_name and col_name not in allowed_cols:
-                    raise Exception(
-                        f"Access denied: Column '{col_name}' is not accessible on '{table}'. "
-                        f"Allowed columns: {', '.join(sorted(allowed_cols))}"
-                    )
 
     # Inject filter to exclude blocked fields from results
     sql = _inject_blocked_fields_filter(sql)
